@@ -160,6 +160,22 @@ final class LiveWindowSeekControllerTests: XCTestCase {
         XCTAssertEqual(fake.edgeSeeks, 0)
     }
 
+    func testPressesPastARecordingsHeadStayAtLive() async throws {
+        let fake = FakePlayer()
+        let controller = LiveWindowSeekController()
+        var player = fake.makePlayer()
+        // A recording joined at its start: the engine holds 200...300, the head is 500 past it.
+        fake.window = LiveSeekableWindow(lowerBound: 200, upperBound: 300)
+        fake.position = 250
+        player.reach = { (0, 500) }
+        controller.attach(player)
+
+        for _ in 0..<30 { controller.step(by: 30) }
+        XCTAssertEqual(controller.pendingRequest, .liveEdge, "past the head is live, and more presses stay there")
+        controller.step(by: -30)
+        XCTAssertEqual(controller.pendingRequest, .position(770), "back from live counts from the head")
+    }
+
     func testNoWindowCannotBeSeeked() {
         let fake = FakePlayer()
         fake.window = nil
@@ -213,5 +229,28 @@ final class LiveWindowSeekControllerTests: XCTestCase {
         // Time shift ended: the 30s rule applies again.
         fake.position = 1_990
         XCTAssertFalse(controller.isBehindLive(in: window))
+    }
+
+    func testScrubRangeIsTheWindowWidenedByTheRecordingsReach() {
+        let window = LiveSeekableWindow(lowerBound: 100, upperBound: 400)
+        XCTAssertEqual(window.scrubRange(reach: (0, 0)), 100...400)
+        XCTAssertEqual(window.scrubRange(reach: (40, 90)), 60...490)
+    }
+
+    func testScrubRangeNeverInverts() {
+        let window = LiveSeekableWindow(lowerBound: 100, upperBound: 90)
+        XCTAssertEqual(window.scrubRange(reach: (0, 0)), 100...100)
+    }
+
+    /// Live's scrub is the shared session over that range: it starts at the playhead,
+    /// holds inside the window, and hands back the session-axis target to seek to.
+    func testScrubSessionOverTheWindowCommitsAClampedSessionTarget() {
+        let window = LiveSeekableWindow(lowerBound: 100, upperBound: 400)
+        let session = PlayerScrubSession(range: { window.scrubRange(reach: (0, 0)) }, position: { 390 })
+        session.shuttle(forward: false)
+        XCTAssertEqual(session.scrubTime, 380)
+        session.swipe(by: -1_000)
+        XCTAssertEqual(session.commit(), 100)
+        XCTAssertFalse(session.isScrubbing)
     }
 }
